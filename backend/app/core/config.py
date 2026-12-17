@@ -1,3 +1,4 @@
+
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -28,12 +29,12 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
-    MAX_REQUEST_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
+    MAX_REQUEST_SIZE_BYTES: int = 10 * 1024 * 1024
 
-    # Database (100% Async PostgreSQL)
+    # Database
     DATABASE_URL: str = Field(
         ...,
-        description="Async PostgreSQL connection string (postgresql+asyncpg://...)",
+        description="Async PostgreSQL or SQLite connection string",
     )
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
@@ -48,21 +49,58 @@ class Settings(BaseSettings):
     # Logging
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Normalize Railway PostgreSQL URLs to the asyncpg driver."""
+        if not isinstance(value, str):
+            raise ValueError("DATABASE_URL must be a valid connection string")
+
+        value = value.strip()
+
+        if value.startswith("postgres://"):
+            return value.replace(
+                "postgres://",
+                "postgresql+asyncpg://",
+                1,
+            )
+
+        if value.startswith("postgresql://"):
+            return value.replace(
+                "postgresql://",
+                "postgresql+asyncpg://",
+                1,
+            )
+
+        return value
+
     @field_validator("DATABASE_URL")
     @classmethod
-    def validate_async_database_url(cls, v: str) -> str:
-        if not v.startswith(("postgresql+asyncpg://", "sqlite+aiosqlite://")):
-            raise ValueError(
-                "DATABASE_URL must use an async driver (postgresql+asyncpg:// or sqlite+aiosqlite://)"
+    def validate_async_database_url(cls, value: str) -> str:
+        """Allow only supported asynchronous database drivers."""
+        if not value.startswith(
+            (
+                "postgresql+asyncpg://",
+                "sqlite+aiosqlite://",
             )
-        return v
+        ):
+            raise ValueError(
+                "DATABASE_URL must use an async driver "
+                "(postgresql+asyncpg:// or sqlite+aiosqlite://)"
+            )
+
+        return value
 
     @field_validator("CORS_ORIGINS", "ALLOWED_HOSTS", mode="before")
     @classmethod
-    def parse_comma_separated_list(cls, v: str | list[str]) -> list[str]:
-        if isinstance(v, str):
-            return [item.strip() for item in v.split(",") if item.strip()]
-        return v
+    def parse_comma_separated_list(cls, value: str | list[str]) -> list[str]:
+        if isinstance(value, str):
+            return [
+                item.strip()
+                for item in value.split(",")
+                if item.strip()
+            ]
+        return value
 
 
 @lru_cache
