@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, File, Query, UploadFile, status
 
 from app.database.dependencies import DbSession
 from app.schemas.auth import MessageResponse
@@ -25,6 +25,7 @@ from app.services.vehicles.image_service import (
     list_car_images,
     set_primary_car_image,
     update_car_image_order,
+    upload_car_primary_image,
 )
 
 router = APIRouter(prefix="/cars", tags=["EV Vehicles"])
@@ -59,6 +60,29 @@ async def get_vehicle_images(
     """List all images for an EV vehicle (public)."""
     images = await list_car_images(db, car_id)
     return [VehicleImageResponse.model_validate(img) for img in images]
+
+
+@router.post(
+    "/{car_id}/images/upload",
+    response_model=VehicleImageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload primary vehicle image (Admin)",
+)
+async def upload_vehicle_image_endpoint(
+    car_id: uuid.UUID,
+    admin: AdminUser,
+    db: DbSession,
+    image: UploadFile = File(...),
+) -> VehicleImageResponse:
+    """Upload a single primary image file to Cloudinary and save its URL (Admin only)."""
+    file_bytes = await image.read()
+    saved = await upload_car_primary_image(
+        db,
+        car_id,
+        file_bytes=file_bytes,
+        content_type=image.content_type,
+    )
+    return VehicleImageResponse.model_validate(saved)
 
 
 @router.post(

@@ -136,3 +136,100 @@ async def delete_car_image(
 
     await db.delete(image)
     await db.commit()
+
+
+ALLOWED_IMAGE_MIME_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+}
+ALLOWED_PIL_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+
+async def upload_car_primary_image(
+    db: AsyncSession,
+    car_id: uuid.UUID,
+    *,
+    file_bytes: bytes,
+    content_type: str | None,
+) -> VehicleImage:
+    """Validate an uploaded image, store it in Cloudinary, and save as primary VehicleImage."""
+    import io
+    from PIL import Image, UnidentifiedImageError
+    from app.core.config import settings
+    from app.services.cloudinary_service import (
+        delete_vehicle_image,
+        upload_vehicle_image,
+    )
+
+    car = await get_car_by_id(db, car_id)
+    if not car:
+        raise AppException(
+            message="EV car not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            error_code="CAR_NOT_FOUND",
+        )
+
+    normalized_mime = (content_type or "").lower().split(";")[0].strip()
+    if normalized_mime not in ALLOWED_IMAGE_MIME_TYPES:
+        raise AppException(
+            message="Unsupported image type. Allowed types: JPG, JPEG, PNG, WEBP.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="INVALID_IMAGE_TYPE",
+        )
+
+    if not file_bytes:
+        raise AppException(
+            message="Uploaded image file is empty.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="EMPTY_FILE",
+        )
+
+    if len(file_bytes) > settings.MAX_IMAGE_UPLOAD_BYTES:
+        raise AppException(
+            message="Image file exceeds maximum allowed size of 5 MB.",
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            error_code="IMAGE_TOO_LARGE",
+        )
+
+    try:
+        with Image.open(io.BytesIO(file_bytes)) as img:
+            img.verify()
+            img_format = (img.format or "").upper()
+    except (UnidentifiedImageError, Exception) as exc:
+        raise AppException(
+            message="Invalid or corrupted image file.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="INVALID_IMAGE_CONTENT",
+        ) from exc
+
+    if img_format not in ALLOWED_PIL_FORMATS:
+        raise AppException(
+            message="Unsupported image format. Allowed formats: JPEG, PNG, WEBP.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="INVALID_IMAGE_CONTENT",
+        )
+
+    uploaded = await upload_vehicle_image(file_bytes, car_id=car_id)
+
+    try:
+        await db.execute(
+            update(VehicleImage)
+            .where(VehicleImage.car_id == car_id, VehicleImage.is_primary.is_(True))
+            .values(is_primary=False)
+        )
+        image = VehicleImage(
+            car_id=car_id,
+            image_url=uploaded["secure_url"],
+            is_primary=True,
+            display_order=0,
+        )
+        db.add(image)
+        await db.commit()
+        await db.refresh(image)
+        return image
+    except Exception:
+        await db.rollback()
+        await delete_vehicle_image(uploaded["public_id"])
+        raise

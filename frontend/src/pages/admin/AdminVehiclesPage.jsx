@@ -1,4 +1,4 @@
-import { Archive, Edit2, Image, Plus, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, Edit2, Image, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { adminApi } from '../../api/adminApi';
 import { brandApi } from '../../api/brandApi';
@@ -54,6 +54,11 @@ export default function AdminVehiclesPage() {
   const [saving, setSaving] = useState(false);
 
   const [imageModalCar, setImageModalCar] = useState(null);
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('');
+  const [imageError, setImageError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [pendingRetryCarId, setPendingRetryCarId] = useState(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -106,9 +111,37 @@ export default function AdminVehiclesPage() {
     });
   }, [cars, brandFilter, statusFilter, search, brandNameMap]);
 
+  const clearSelectedImage = () => {
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setSelectedImage(null);
+    setImagePreviewUrl('');
+    setImageError('');
+  };
+
+  const handleImageSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageError('');
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setImageError('Invalid file type. Please select a JPG, JPEG, PNG, or WEBP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setImageError('Image exceeds maximum size of 5 MB.');
+      return;
+    }
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setSelectedImage(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+  };
+
   const openCreateForm = () => {
     setEditingCar(null);
     setForm(EMPTY_FORM);
+    clearSelectedImage();
+    setPendingRetryCarId(null);
+    setSuccessMsg('');
     setShowForm(true);
   };
 
@@ -164,15 +197,39 @@ export default function AdminVehiclesPage() {
 
       if (editingCar) {
         await adminApi.updateCar(editingCar.id, payload);
+        setShowForm(false);
+        setEditingCar(null);
+        setSuccessMsg('Vehicle updated successfully.');
+        await loadData();
       } else {
-        await adminApi.createCar({
-          ...payload,
-          stock_quantity: Number(form.stock_quantity),
-        });
+        let carId = pendingRetryCarId;
+        if (!carId) {
+          const created = await adminApi.createCar({
+            ...payload,
+            stock_quantity: Number(form.stock_quantity),
+          });
+          carId = created.id;
+        }
+
+        if (selectedImage) {
+          try {
+            await adminApi.uploadCarImage(carId, selectedImage);
+          } catch (uploadErr) {
+            setPendingRetryCarId(carId);
+            setError(
+              `Vehicle was created, but image upload failed: ${uploadErr.message || 'Upload error'}. Click "Retry Image Upload" to try again without creating a duplicate vehicle.`
+            );
+            await loadData();
+            return;
+          }
+        }
+
+        setPendingRetryCarId(null);
+        clearSelectedImage();
+        setShowForm(false);
+        setSuccessMsg('Vehicle created successfully.');
+        await loadData();
       }
-      setShowForm(false);
-      setEditingCar(null);
-      await loadData();
     } catch (err) {
       setError(err.message || 'Failed to save vehicle.');
     } finally {
@@ -215,6 +272,13 @@ export default function AdminVehiclesPage() {
       />
 
       {error && <ErrorMessage message={error} className="mb-6" />}
+
+      {successMsg && (
+        <div className="mb-6 flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-[#16A34A]">
+          <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{successMsg}</span>
+        </div>
+      )}
 
       {showForm && (
         <Card className="mb-6">
@@ -350,9 +414,68 @@ export default function AdminVehiclesPage() {
               />
               Featured Vehicle
             </label>
+            {!editingCar && (
+              <div className="sm:col-span-2 lg:col-span-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                <label
+                  htmlFor="vehicle-image-input"
+                  className="block text-sm font-medium text-[#1E293B]"
+                >
+                  Vehicle Image (JPG, JPEG, PNG, WEBP — max 5 MB)
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-4">
+                  <label
+                    htmlFor="vehicle-image-input"
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-[#1E293B] hover:bg-slate-50"
+                  >
+                    <Upload className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
+                    {selectedImage ? 'Replace Image' : 'Select Image'}
+                  </label>
+                  <input
+                    id="vehicle-image-input"
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                    onChange={handleImageSelect}
+                    className="sr-only"
+                  />
+                  {selectedImage && (
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm text-[#64748B]">
+                        {selectedImage.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearSelectedImage}
+                        aria-label="Remove selected image"
+                        className="rounded p-1 text-[#DC2626] hover:bg-red-50"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {imageError && (
+                  <p className="mt-2 text-xs text-[#DC2626]" role="alert">
+                    {imageError}
+                  </p>
+                )}
+                {imagePreviewUrl && (
+                  <div className="mt-3 h-36 w-56 overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
+                    <img
+                      src={imagePreviewUrl}
+                      alt="Selected vehicle preview"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             <div className="sm:col-span-2 lg:col-span-3">
               <Button type="submit" variant="primary" loading={saving}>
-                {editingCar ? 'Save Changes' : 'Create Vehicle'}
+                {editingCar
+                  ? 'Save Changes'
+                  : pendingRetryCarId
+                    ? 'Retry Image Upload'
+                    : 'Create Vehicle'}
               </Button>
             </div>
           </form>

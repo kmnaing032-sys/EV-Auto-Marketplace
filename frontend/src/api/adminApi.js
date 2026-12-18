@@ -101,3 +101,16 @@ adminApi.deleteCarImage = async (carId, imageId) => {
   const { data } = await axiosClient.delete(`/cars/${carId}/images/${imageId}`);
   return data;
 };
+
+adminApi.uploadCarImage = async (carId, file) => {
+  const formData = new FormData();
+  formData.append('image', file);
+  const { data } = await axiosClient.post(
+    `/cars/${carId}/images/upload`,
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }
+  );
+  return data;
+};
